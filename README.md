@@ -271,4 +271,5 @@ Dependencias de Python: `python-telegram-bot 21.x`, `requests`, `beautifulsoup4`
 ## Créditos y contribuciones
 
 - **MPAndrew**: contribuciones al proyecto.
+- **AlbaAsca**: contribuciones al proyecto.
 - **tzinm**: proyecto original [descargas-bcpt](https://github.com/tzinm/descargas-bcpt), base de este bot.
