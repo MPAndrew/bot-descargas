@@ -1,0 +1,10 @@
+services:
+  bot-descargas:
+    build: .
+    image: bot-descargas:latest
+    container_name: bot-descargas
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - /ruta/a/carpeta_caliente:/home/descargas   # .torrent y .magnet (la que vigila tu cliente torrent)
+      - /ruta/a/descargas:/home/archivos           # vídeos y archivos directos
