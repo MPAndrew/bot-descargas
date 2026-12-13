@@ -265,3 +265,10 @@ Problemas frecuentes:
 ```
 
 Dependencias de Python: `python-telegram-bot 21.x`, `requests`, `beautifulsoup4`, `yt-dlp[default]`.
+
+---
+
+## Créditos y contribuciones
+
+- **MPAndrew**: contribuciones al proyecto.
+- **tzinm**: proyecto original [descargas-bcpt](https://github.com/tzinm/descargas-bcpt), base de este bot.
