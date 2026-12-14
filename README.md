@@ -129,6 +129,36 @@ El Docker de Synology no incluye `git`, así que **no funciona** poner `build: h
 
 > En Synology, las carpetas deben existir antes del despliegue: Docker no las crea.
 
+### Imagen ya construida (para un stack que ya tienes)
+
+Cada vez que se suben cambios, GitHub Actions construye la imagen (amd64 y arm64) y la publica en GitHub Packages:
+
+| Rama | Imagen |
+|---|---|
+| `main` | `ghcr.io/mpandrew/bot-descargas:latest` |
+| otra rama | `ghcr.io/mpandrew/bot-descargas:<nombre-de-la-rama>` |
+
+Así puedes añadir el bot a un stack existente sin construir nada en el NAS:
+
+```yaml
+  bot-descargas:
+    image: ghcr.io/mpandrew/bot-descargas:latest
+    container_name: bot-descargas
+    restart: unless-stopped
+    environment:
+      - token=${token}
+      - usuario1=${usuario1}
+      - tracker_url=${tracker_url}
+      - rsskey=${rsskey}
+      - api_token=${api_token}
+    volumes:
+      - /volume1/RUTA/CARPETA_VIGILADA:/home/descargas
+      - /volume1/RUTA/DESCARGAS:/home/archivos
+      - /volume1/docker/bot-descargas/config:/config
+```
+
+Para actualizar, en Portainer: **Update the stack** con **Re-pull image** activado. La imagen tiene que ser pública (en GitHub: *Packages → bot-descargas → Package settings → Change visibility → Public*); si no, Portainer necesita un registro `ghcr.io` con un token de GitHub.
+
 ### Docker Compose (terminal)
 
 ```bash
