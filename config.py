@@ -5,7 +5,8 @@ from urllib.parse import urlparse
 
 
 def _texto(nombre, defecto=""):
-    return environ.get(nombre, defecto).strip()
+    # Una variable vacía cuenta como no definida (Portainer y compose pasan "" a menudo)
+    return environ.get(nombre, "").strip() or defecto
 
 
 def _si(nombre, defecto):

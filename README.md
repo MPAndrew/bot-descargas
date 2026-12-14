@@ -105,23 +105,38 @@ Imagen base: `python:3.12-alpine` + `ffmpeg`. Arquitecturas soportadas: las de l
 
 ## Instalación
 
-### Docker Compose
+El mismo `docker-compose.yml` sirve para la terminal y para Portainer. Todos los valores (credenciales y carpetas) salen de variables, así que no hace falta editarlo.
+
+### Portainer (recomendado en Synology)
+
+El Docker de Synology no incluye `git`, así que **no funciona** poner `build: https://github.com/...` en un stack. Usa un stack de tipo *Repository*, que descarga el código con el git integrado de Portainer:
+
+1. **Stacks → Add stack** → **Repository**.
+2. **Repository URL**: `https://github.com/MPAndrew/bot-descargas` (o tu fork). **Repository reference**: `refs/heads/main` (o la rama que quieras). **Compose path**: `docker-compose.yml`.
+3. En **Environment variables** añade como mínimo:
+
+   | name | value |
+   |---|---|
+   | `token` | token de BotFather |
+   | `usuario1` | tu ID de Telegram |
+   | `carpeta_vigilada` | carpeta vigilada del cliente torrent, p. ej. `/volume1/downloads/watch` |
+   | `carpeta_descargas` | p. ej. `/volume1/video/Bot` |
+   | `carpeta_config` | p. ej. `/volume1/docker/bot-descargas/config` |
+   | `tracker_url`, `rsskey`, `api_token` | si usas un tracker UNIT3D |
+
+   Cualquier otra variable de [Configuración](#configuración) se añade igual.
+4. **Deploy the stack**. Para actualizar más adelante: **Pull and redeploy** (sin «Re-pull image»).
+
+> En Synology, las carpetas deben existir antes del despliegue: Docker no las crea.
+
+### Docker Compose (terminal)
 
 ```bash
 git clone <url-de-este-repositorio> bot-descargas
 cd bot-descargas
-cp .env.example .env          # rellenar credenciales
-nano docker-compose.yml       # ajustar las rutas de los volúmenes
+cp .env.example .env          # rellenar credenciales y carpetas
 docker compose up -d --build
 ```
-
-### Portainer
-
-1. **Stacks → Add stack → Repository**: indica la URL de este repositorio (o de tu fork) y `docker-compose.yml` como ruta del compose. Así Portainer construye la imagen con todos los archivos `.py`.
-2. Elimina la línea `env_file` y, en **Environment variables**, añade las variables de la sección [Configuración](#configuración), referenciando cada una en `environment:` como `- token=${token}`.
-3. Ajusta las rutas de los volúmenes y pulsa **Deploy the stack**.
-
-> En Synology, las rutas de los volúmenes deben existir antes del despliegue (`/volumeX/...`): Docker no las crea.
 
 ### Verificación
 
@@ -196,6 +211,8 @@ Prioridad para los torrents: Download Station (`ds_url`) → qBittorrent (`qbit_
 | `/home/descargas` | Carpeta vigilada del cliente torrent (solo si no usas una API). |
 | `/home/archivos` | Vídeos de yt-dlp, descargas directas y archivos recibidos. |
 | `/config` | `bot.log` (con rotación) y `seguimiento.json` (avisos pendientes). |
+
+En el compose, la carpeta del NAS de cada volumen se indica con `carpeta_vigilada`, `carpeta_descargas` y `carpeta_config`.
 
 ---
 
@@ -307,9 +324,10 @@ Problemas frecuentes:
 ## Actualizar desde la versión anterior
 
 1. **Añade `tracker_url`** (p. ej. `tracker_url=https://hd-olimpo.club`). Sin ella, el bot ya no envía `api_token`, `rsskey` ni `cookies` a ningún sitio.
-2. Añade el volumen `/config` (registro y avisos). El registro ya no está en `/tmp/bot.log`.
-3. Si usas Download Station, configura `ds_url`, `ds_user` y `ds_pass` (ver [Download Station](#download-station)).
-4. Reconstruye la imagen: ahora el bot son varios archivos `.py` y requiere `python-telegram-bot[job-queue]`.
+2. Añade el volumen `/config` (registro y avisos): variable `carpeta_config`. El registro ya no está en `/tmp/bot.log`.
+3. El `docker-compose.yml` ahora toma las carpetas de `carpeta_vigilada`, `carpeta_descargas` y `carpeta_config`.
+4. Si usas Download Station, configura `ds_url`, `ds_user` y `ds_pass` (ver [Download Station](#download-station)).
+5. Reconstruye la imagen: ahora el bot son varios archivos `.py` y requiere `python-telegram-bot[job-queue]`.
 
 ---
 
