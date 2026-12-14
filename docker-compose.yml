@@ -6,5 +6,6 @@ services:
     restart: unless-stopped
     env_file: .env
     volumes:
-      - /ruta/a/carpeta_caliente:/home/descargas   # .torrent y .magnet (la que vigila tu cliente torrent)
+      - /ruta/a/carpeta_caliente:/home/descargas   # .torrent si no usas la API de Download Station
       - /ruta/a/descargas:/home/archivos           # vídeos y archivos directos
+      - /ruta/a/bot-descargas/config:/config       # registro y avisos pendientes

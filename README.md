@@ -1,8 +1,8 @@
 # bot-descargas
 
-Bot de Telegram que centraliza las descargas de un NAS. Recibe enlaces, magnets, hashes o archivos por Telegram y los entrega al destino adecuado: la carpeta vigilada del cliente torrent (o su API) para torrents, y una carpeta de descargas para vídeos y archivos directos.
+Bot de Telegram que centraliza las descargas de un NAS. Recibe enlaces, magnets, hashes, búsquedas o archivos por Telegram y los entrega al destino adecuado: **Download Station** (por API), qBittorrent o una carpeta vigilada para los torrents, y una carpeta de descargas para vídeos y archivos directos.
 
-Pensado para NAS domésticos (Synology, OpenMediaVault, QNAP…) gestionados con Docker o Portainer. Incluye integración específica con trackers basados en **UNIT3D** (por ejemplo, HD-Olimpo), con selección de versiones por botones y fichas con carátula.
+Pensado para NAS domésticos (Synology, OpenMediaVault, QNAP…) gestionados con Docker o Portainer. Incluye integración específica con trackers basados en **UNIT3D** (por ejemplo, HD-Olimpo): búsquedas, selección de versiones con botones, fichas con carátula y marcas de freeleech.
 
 Proyecto derivado de [tzinm/descargas-bcpt](https://github.com/tzinm/descargas-bcpt).
 
@@ -15,12 +15,15 @@ Proyecto derivado de [tzinm/descargas-bcpt](https://github.com/tzinm/descargas-b
 3. [Requisitos](#requisitos)
 4. [Instalación](#instalación)
 5. [Configuración](#configuración)
-6. [Uso](#uso)
-7. [Integración con trackers UNIT3D](#integración-con-trackers-unit3d)
-8. [Seguridad](#seguridad)
-9. [Operación y diagnóstico](#operación-y-diagnóstico)
-10. [Limitaciones conocidas](#limitaciones-conocidas)
-11. [Estructura del repositorio](#estructura-del-repositorio)
+6. [Download Station](#download-station)
+7. [Uso](#uso)
+8. [Integración con trackers UNIT3D](#integración-con-trackers-unit3d)
+9. [Seguridad](#seguridad)
+10. [Operación y diagnóstico](#operación-y-diagnóstico)
+11. [Actualizar desde la versión anterior](#actualizar-desde-la-versión-anterior)
+12. [Limitaciones conocidas](#limitaciones-conocidas)
+13. [Desarrollo y tests](#desarrollo-y-tests)
+14. [Estructura del repositorio](#estructura-del-repositorio)
 
 ---
 
@@ -28,24 +31,30 @@ Proyecto derivado de [tzinm/descargas-bcpt](https://github.com/tzinm/descargas-b
 
 | Entrada | Comportamiento |
 |---|---|
+| `/buscar Dune 2160p` o solo el título (en privado) | Busca en el tracker por la API. Un botón por versión con resolución, tamaño, seeders y marcas (🆓 freeleech, ×2 doble subida, DV/HDR/Atmos). Admite `S03E02`, `S03` o `temporada 3`. |
+| Enlace de IMDb o TMDB, o `tt1234567` suelto | Muestra las versiones de ese título que hay en el tracker. |
 | Ficha UNIT3D `…/torrents/<id>` | Descarga el `.torrent` vía API o clave RSS. Responde con carátula, título, uploader, tipo y enlace. |
-| Página de similares UNIT3D `…/torrents/similar/<cat>.<tmdb>` | Muestra la carátula y un botón por versión: tipo, resolución, tamaño, seeders, etiquetas (DV/HDR/Atmos) y uploader. |
-| Página web genérica con torrents | Analiza los enlaces, descarga los candidatos y valida que sean `.torrent` reales. Si hay varios, ofrece botones ordenados por calidad. |
-| Enlace directo a `.torrent` | Lo guarda. |
-| Magnet o hash BTIH (40 hex / 32 base32) | Lo envía a qBittorrent o lo guarda como `.magnet`. |
+| Página de similares UNIT3D `…/torrents/similar/<cat>.<tmdb>` | Muestra la carátula y un botón por versión. |
+| Página web genérica con torrents | Analiza los enlaces, prueba los candidatos en paralelo y valida que sean `.torrent` reales. Si hay varios, ofrece botones ordenados por calidad. |
+| Enlace directo a `.torrent` | Lo entrega al cliente torrent. |
+| Magnet o hash BTIH (40 hex / 32 base32) | Lo envía a Download Station o qBittorrent por API (o lo guarda como `.magnet`). |
 | URL de YouTube, X, Instagram, TikTok, Vimeo… | Descarga con `yt-dlp` y pregunta la resolución o «solo audio (mp3)». |
-| Enlace directo a cualquier archivo | Descarga en streaming a la carpeta de archivos. |
+| Enlace directo a cualquier archivo | Descarga en streaming a la carpeta de archivos, comprobando antes el tamaño y el espacio libre. |
 | Archivo enviado al bot | `.torrent` → torrents; `.zip` con torrents → extrae y añade; resto → carpeta de archivos. |
 | Fotos (pósters) | Se ignoran; solo se procesan los enlaces del pie de foto. |
 | Varios elementos en un mensaje | Se procesan todos, de forma independiente. |
 
+Comandos: `/buscar`, `/estado` (descargas en curso en Download Station), `/ayuda` (o `/start`).
+
 Otras características:
 
-- Control de acceso por lista blanca de usuarios y grupos de Telegram.
+- **Download Station por API**: carpeta de destino según sea película o serie, aviso por Telegram cuando termina la descarga y errores claros («la tarea ya existe», «la carpeta de destino no existe»…).
+- **Las claves del tracker solo viajan a tu tracker**: `api_token`, `rsskey` y `cookies` se envían únicamente a los dominios de `tracker_url`.
+- Registro sin claves, con rotación, en el volumen `/config`.
+- Control de acceso por lista blanca de usuarios y grupos. En grupos no contesta a quien no tiene permiso.
 - Procesamiento concurrente: una descarga larga no bloquea el resto de mensajes.
-- Detección de redirecciones a `magnet:` en las páginas.
-- Respuesta robusta: si Telegram no permite editar el mensaje de progreso, envía uno nuevo.
-- Nombres de archivo saneados y sin sobrescrituras (`nombre (1).ext`).
+- Los botones caducan a la hora; «📥 Todos» informa de cada resultado aunque alguno falle.
+- Puede ejecutarse sin root (`PUID`/`PGID`), para que los archivos queden a tu nombre en el NAS.
 
 ---
 
@@ -54,27 +63,31 @@ Otras características:
 ```
 Telegram ──► bot.py (python-telegram-bot, polling)
                 │
-                ├─ extraer_elementos()    URLs, text_links, magnets, hashes
+                ├─ extraer_elementos()       URLs, text_links, magnets, hashes, tt…
                 │
-                ├─ analizar(url)
-                │    ├─ yt-dlp (extractor específico)  ──► elegir calidad
-                │    ├─ UNIT3D similar  → API /api/torrents/filter ──► elegir versión
-                │    ├─ UNIT3D ficha    → API /api/torrents/<id> │ RSS │ /torrents/download
-                │    ├─ respuesta binaria  → .torrent │ archivo directo
+                ├─ analisis.analizar(url)
+                │    ├─ IMDb / TMDB         → unit3d: /api/torrents/filter?imdbId|tmdbId ──► elegir versión
+                │    ├─ yt-dlp (extractor específico)                               ──► elegir calidad
+                │    ├─ UNIT3D similares    → /api/torrents/filter               ──► elegir versión
+                │    ├─ UNIT3D ficha        → /api/torrents/<id> │ RSS │ /torrents/download
+                │    ├─ respuesta binaria   → .torrent │ archivo directo
                 │    └─ HTML → buscar_enlaces() → validar candidatos → elegir
                 │
+                ├─ /buscar → unit3d.buscar()  (solo dominios de tracker_url)
+                │
                 └─ destinos
+                     ├─ Download Station API  (synology.py)  ──► seguimiento → aviso al terminar
+                     ├─ qBittorrent API       (opcional)
                      ├─ $ruta           (/home/descargas)  .torrent / .magnet
-                     ├─ qBittorrent API (opcional)
                      └─ $ruta_archivos  (/home/archivos)   vídeos y archivos
 ```
 
 Decisiones de diseño:
 
-- **Validación por contenido, no por extensión**: un archivo se considera torrent si es un diccionario bencode con clave `info`. Se extraen nombre y tamaño total para etiquetar las opciones.
-- **Redirecciones manuales**: permiten capturar redirecciones a `magnet:` que `requests` no puede seguir.
-- **Operaciones bloqueantes en hilos** (`asyncio.to_thread`) para no detener el bucle de eventos.
-- **Las opciones pendientes se guardan en memoria** (`bot_data`). Al reiniciar el contenedor, los botones anteriores caducan.
+- **Validación por contenido, no por extensión**: un archivo se considera torrent si es un diccionario bencode con clave `info`.
+- **Redirecciones manuales**: permiten capturar redirecciones a `magnet:` y decidir en cada salto si se envían las cookies.
+- **Operaciones bloqueantes en hilos** (16 como máximo) para no detener el bucle de eventos.
+- **Las opciones pendientes se guardan en memoria** con caducidad de una hora. Las descargas que hay que avisar se guardan en `/config/seguimiento.json` y sobreviven a los reinicios.
 
 ---
 
@@ -83,7 +96,7 @@ Decisiones de diseño:
 - Docker 20.10+ (o Portainer / Container Manager).
 - Un bot de Telegram creado con [@BotFather](https://t.me/BotFather).
 - El ID numérico de los usuarios autorizados (por ejemplo, con [@myidbot](https://t.me/myidbot)).
-- Un cliente torrent con **carpeta vigilada** (Download Station, Transmission, Deluge, qBittorrent…) o qBittorrent con Web UI.
+- Un cliente torrent: **Download Station** (recomendado, por API), qBittorrent con Web UI, o cualquier cliente con **carpeta vigilada**.
 - Opcional: clave RSS y clave API de tu cuenta en un tracker UNIT3D.
 
 Imagen base: `python:3.12-alpine` + `ffmpeg`. Arquitecturas soportadas: las de la imagen base (amd64, arm64, armv7).
@@ -104,28 +117,24 @@ docker compose up -d --build
 
 ### Portainer
 
-1. **Images → Build a new image**: nombre `bot-descargas:latest`. Sube `Dockerfile` y `bot.py` (o usa este repositorio como origen).
-2. **Stacks → Add stack**: pega `docker-compose.yml` y elimina la línea `build: .` y la línea `env_file`.
-3. En **Environment variables**, añade las variables de la sección [Configuración](#configuración) y referencia cada una en `environment:` como `- token=${token}`.
-4. **Deploy the stack**.
+1. **Stacks → Add stack → Repository**: indica la URL de este repositorio (o de tu fork) y `docker-compose.yml` como ruta del compose. Así Portainer construye la imagen con todos los archivos `.py`.
+2. Elimina la línea `env_file` y, en **Environment variables**, añade las variables de la sección [Configuración](#configuración), referenciando cada una en `environment:` como `- token=${token}`.
+3. Ajusta las rutas de los volúmenes y pulsa **Deploy the stack**.
 
 > En Synology, las rutas de los volúmenes deben existir antes del despliegue (`/volumeX/...`): Docker no las crea.
 
 ### Verificación
 
 ```bash
-docker exec bot-descargas cat /tmp/bot.log
-# … INFO - Bot iniciado. Torrents → /home/descargas | Archivos → /home/archivos | yt-dlp: sí
-# … INFO - Application started
+docker logs bot-descargas
+# … INFO - bot - Bot iniciado. Torrents → Download Station | Archivos → /home/archivos | Tracker: https://hd-olimpo.club | yt-dlp: sí
 ```
-
-Abre el chat con tu bot, pulsa **Iniciar** y envía un enlace.
 
 ---
 
 ## Configuración
 
-Toda la configuración se hace con variables de entorno.
+Toda la configuración se hace con variables de entorno. Hay una plantilla en [`.env.example`](.env.example).
 
 ### Obligatorias
 
@@ -144,28 +153,63 @@ Toda la configuración se hace con variables de entorno.
 
 | Variable | Descripción |
 |---|---|
+| `tracker_url` | URL del tracker, p. ej. `https://hd-olimpo.club`. Admite varios separados por comas. **Sin ella no se usan `api_token`, `rsskey` ni `cookies`.** |
 | `rsskey` | Clave RSS del perfil. Permite descargar `/torrent/download/<id>.<rsskey>` sin sesión. |
-| `api_token` | Clave API del perfil. Habilita las páginas de similares, las carátulas y los metadatos. |
+| `api_token` | Clave API del perfil. Habilita `/buscar`, IMDb/TMDB, las páginas de similares, las carátulas y los metadatos. |
+
+### Download Station
+
+| Variable | Por defecto | Descripción |
+|---|---|---|
+| `ds_url` | — | URL de DSM, p. ej. `http://192.168.1.10:5000`. Si se define, torrents y magnets van por API. |
+| `ds_user` / `ds_pass` | — | Usuario de DSM para el bot (ver [Download Station](#download-station)). |
+| `ds_destino` | (la de Download Station) | Carpeta por defecto, como `carpeta_compartida/subcarpeta`, sin `/volume1`. |
+| `ds_destino_peliculas` | `ds_destino` | Carpeta para películas. |
+| `ds_destino_series` | `ds_destino` | Carpeta para series (por categoría del tracker o por `S01E02` en el nombre). |
+| `ds_avisar` | `si` | Avisar por Telegram cuando termina una descarga. |
+| `ds_intervalo` | `300` | Cada cuántos segundos se revisan las descargas (mínimo 60). |
+| `ds_verificar_ssl` | `si` | `no` si usas `https` con el certificado autofirmado del NAS. |
 
 ### Otras webs y clientes
 
 | Variable | Por defecto | Descripción |
 |---|---|---|
-| `cookies` | — | Cabecera `Cookie` para webs que requieren sesión. |
+| `cookies` | — | Cabecera `Cookie` para el tracker (si hace falta sesión). |
+| `cookies_dominios` | — | Otros dominios que también deben recibir las `cookies`, separados por comas. |
 | `user_agent` | Chrome | User-Agent de las peticiones HTTP. |
-| `qbit_url` | — | URL de la Web UI de qBittorrent. Si se define, torrents y magnets se envían por API en lugar de a la carpeta. |
+| `qbit_url` | — | URL de la Web UI de qBittorrent (si no usas Download Station). |
 | `qbit_user` / `qbit_pass` | — | Credenciales de la Web UI de qBittorrent. |
-| `guardar_magnet` | `si` | `no` para rechazar magnets cuando no se usa `qbit_url`. |
-| `ruta` | `/home/descargas` | Ruta interna de destino de torrents. |
+| `guardar_magnet` | `si` | `no` para rechazar magnets cuando no hay cliente por API. |
+| `max_descarga_gb` | `50` | Tamaño máximo de una descarga directa o de yt-dlp. `0` = sin límite. |
+| `PUID` / `PGID` | — | Usuario y grupo con los que se ejecuta el bot (en Synology, p. ej. `1026` y `100`). |
+| `ruta` | `/home/descargas` | Ruta interna de destino de torrents (carpeta vigilada). |
 | `ruta_archivos` | `/home/archivos` | Ruta interna de destino de vídeos y archivos. |
+| `ruta_config` | `/config` | Registro y estado persistente. |
 | `TZ` | — | Zona horaria de los registros. |
+
+Prioridad para los torrents: Download Station (`ds_url`) → qBittorrent (`qbit_url`) → carpeta vigilada (`ruta`).
 
 ### Volúmenes
 
 | Ruta en el contenedor | Uso |
 |---|---|
-| `/home/descargas` | Carpeta vigilada del cliente torrent (`.torrent`, `.magnet`). |
+| `/home/descargas` | Carpeta vigilada del cliente torrent (solo si no usas una API). |
 | `/home/archivos` | Vídeos de yt-dlp, descargas directas y archivos recibidos. |
+| `/config` | `bot.log` (con rotación) y `seguimiento.json` (avisos pendientes). |
+
+---
+
+## Download Station
+
+La carpeta vigilada de Download Station solo importa archivos `.torrent` y `.nzb`: **los magnets guardados como `.magnet` no se descargan nunca**. Con la API se añaden directamente, se puede elegir la carpeta según el tipo y el bot avisa al terminar.
+
+1. **Crea un usuario para el bot** en *Panel de control → Usuario y grupo*: por ejemplo `bot-descargas`, sin grupo de administradores y **sin verificación en dos pasos**.
+2. En *Permisos*, dale lectura/escritura en las carpetas de destino (p. ej. `video`).
+3. En *Aplicaciones*, permite solo **Download Station**.
+4. Configura `ds_url`, `ds_user`, `ds_pass` y, si quieres, `ds_destino_peliculas` y `ds_destino_series` (p. ej. `video/Películas` y `video/Series`). Las carpetas deben existir.
+5. Reinicia el contenedor y envía `/estado` al bot para comprobar la conexión.
+
+Detalles técnicos: las tareas se crean con `SYNO.DownloadStation2.Task` (la API que usa DSM 7, también usada por Sonarr y Radarr) y, si no existe (DSM 6), con `SYNO.DownloadStation.Task`. El listado de tareas usa la API v1 documentada.
 
 ---
 
@@ -174,6 +218,9 @@ Toda la configuración se hace con variables de entorno.
 Envía al bot cualquiera de estas entradas, solas o combinadas en un mismo mensaje:
 
 ```
+/buscar Dune Part Two 2160p
+/buscar The Bear S03E02
+https://www.imdb.com/title/tt15239678/
 https://tracker.example/torrents/80338
 https://tracker.example/torrents/similar/1.1283515
 https://www.youtube.com/watch?v=XXXXXXXXXXX
@@ -181,15 +228,20 @@ magnet:?xt=urn:btih:…
 0123456789abcdef0123456789abcdef01234567
 ```
 
+En privado, si escribes solo un título (sin enlaces), el bot lo busca en el tracker.
+
 También puedes reenviar un mensaje con formato de ficha (título, uploader, tipo, enlace) o un póster con el enlace en el pie: el bot extrae el enlace y descarta la imagen.
 
 Flujo de respuesta:
 
 1. `🔎 Procesando…`
 2. Uno de estos resultados:
-   - **Resultado directo**: ficha con carátula y `✅ Añadido a descargas`, o `✅ <nombre>`.
+   - **Resultado directo**: ficha con carátula y `✅ <título> → Download Station (video/Películas)`, o `✅ <nombre>`.
    - **Selección**: carátula o pregunta con botones, más **Todos** y **Cancelar**. Al elegir, los botones desaparecen y el resultado se añade bajo la ficha.
    - **Error**: `⚠️ <motivo>`.
+3. Con Download Station y `ds_avisar=si`: `✅ Descarga terminada: <título> (58.00 GiB)` cuando acaba.
+
+Leyenda de los botones del tracker: `🆓` freeleech (o `🆓50%` parcial), `×2` doble subida, `🏠` interno, `💀 0↑` sin seeders (van al final).
 
 ---
 
@@ -197,14 +249,16 @@ Flujo de respuesta:
 
 | Endpoint | Uso |
 |---|---|
-| `GET /api/torrents/<id>` | Metadatos: nombre, categoría, tipo, resolución, tamaño, uploader, `meta.poster`, `download_link`. |
-| `GET /api/torrents/filter?tmdbId=<tmdb>&categories[]=<cat>&perPage=100` | Versiones de un mismo título (página de similares). |
+| `GET /api/torrents/<id>` | Metadatos: nombre, categoría, tipo, resolución, tamaño, uploader, freeleech, `meta.poster`, `download_link`. |
+| `GET /api/torrents/filter?tmdbId=…&categories[]=…` | Versiones de un mismo título (página de similares y enlaces de TMDB). |
+| `GET /api/torrents/filter?imdbId=…` | Enlaces de IMDb. |
+| `GET /api/torrents/filter?name=…&seasonNumber=…&episodeNumber=…` | `/buscar`. |
 | `GET /torrent/download/<id>.<rsskey>` | Descarga del `.torrent` sin sesión. |
 | `GET /torrents/download/<id>` | Descarga con sesión (requiere `cookies`). |
 
-Orden de resolución para `/torrents/<id>`: API (si hay `api_token`), luego RSS (si hay `rsskey`) y por último descarga con sesión.
+Orden de resolución para `/torrents/<id>`: API (si hay `api_token`), luego RSS (si hay `rsskey`) y por último descarga con sesión. Todo ello solo si el dominio está en `tracker_url`.
 
-La autenticación de la API usa `Authorization: Bearer <api_token>`. Las carátulas se piden a TMDB en tamaño `w500`.
+La autenticación de la API usa `Authorization: Bearer <api_token>` (y `api_token` en la query, que algunos UNIT3D necesitan). Las carátulas se piden a TMDB en tamaño `w500`.
 
 > **IP**: el bot hace las peticiones desde el NAS. Si el tracker restringe el acceso a una IP, no enrutes este contenedor por una VPN distinta de la que usas habitualmente.
 
@@ -213,11 +267,13 @@ La autenticación de la API usa `Authorization: Bearer <api_token>`. Las carátu
 ## Seguridad
 
 - **Credenciales fuera del código y del repositorio**: se definen solo como variables de entorno (`.env`, ignorado por git, o las variables del stack en Portainer).
-- **Lista blanca**: el bot solo responde a los IDs configurados. Al resto les contesta que no tienen permiso.
-- **Registros**: la clave RSS se enmascara en el registro (`.***`).
-- **Escrituras limitadas**: los nombres de archivo se sanean (sin separadores de ruta ni caracteres de control) y nunca se escribe fuera de los volúmenes.
-- **Tamaño acotado**: el análisis de un `.torrent` lee como máximo 10 MiB.
-- Si una clave se expone, regenérala en el servicio correspondiente (@BotFather `/revoke`, perfil del tracker) y actualiza la variable.
+- **Claves acotadas por dominio**: `api_token`, `rsskey` y `cookies` solo se envían a `tracker_url` (y las cookies, además, a `cookies_dominios`). Un enlace de otra web con forma `/torrents/123` no recibe nada. Las redirecciones se revisan salto a salto.
+- **Lista blanca**: el bot solo responde a los IDs configurados. En privado contesta que no hay permiso; en grupos, nada.
+- **Registros y mensajes sin claves**: se ocultan el token del bot, `api_token`, `rsskey`, `cookies`, contraseñas de DSM/qBittorrent y cualquier `rsskey` que aparezca en una URL.
+- **Escrituras limitadas**: los nombres de archivo se sanean (sin separadores de ruta, `..` ni caracteres de control) y nunca se escribe fuera de los volúmenes.
+- **Tamaños acotados**: un `.torrent` se lee como máximo hasta 10 MiB; las descargas directas, hasta `max_descarga_gb` y siempre dejando 2 GiB libres.
+- **Download Station**: usa un usuario dedicado, sin privilegios de administrador.
+- Si una clave se expone, regenérala en el servicio correspondiente (@BotFather `/revoke`, perfil del tracker, DSM) y actualiza la variable.
 
 ---
 
@@ -225,7 +281,7 @@ La autenticación de la API usa `Authorization: Bearer <api_token>`. Las carátu
 
 | Tarea | Comando |
 |---|---|
-| Ver el registro | `docker exec bot-descargas cat /tmp/bot.log` |
+| Ver el registro | `docker logs bot-descargas` o `/config/bot.log` |
 | Reiniciar | `docker restart bot-descargas` |
 | Actualizar yt-dlp y dependencias | `docker compose build --no-cache && docker compose up -d` |
 | Comprobar las variables (sin mostrar valores) | `docker exec bot-descargas sh -c 'env \| cut -d= -f1'` |
@@ -235,11 +291,25 @@ Problemas frecuentes:
 | Síntoma | Causa probable |
 |---|---|
 | El bot no responde | Otro proceso usa el mismo token (error 409 de Telegram). Detén la instancia anterior. |
-| `⚠️ … error 401/403` en el tracker | `rsskey` o `api_token` incorrectos o revocados. |
-| La página de similares no muestra opciones | Falta `api_token`. |
+| Aviso en el registro: «Hay api_token/rsskey pero no tracker_url» | Falta `tracker_url`: añádelo (ver [Actualizar](#actualizar-desde-la-versión-anterior)). |
+| `⚠️ El tracker ha rechazado el api_token` | `api_token` incorrecto o revocado. |
+| `⚠️ Download Station: usuario o contraseña incorrectos` | Revisa `ds_user`/`ds_pass`. |
+| `⚠️ Download Station: la cuenta tiene verificación en dos pasos` | Usa un usuario sin 2FA para el bot. |
+| `⚠️ Download Station: la carpeta de destino no existe` | `ds_destino…` mal escrito: es `carpeta_compartida/subcarpeta`, sin `/volume1`. |
+| `⚠️ Download Station: no hay permiso sobre la carpeta de destino` | Da lectura/escritura al usuario del bot en esa carpeta. |
+| La página de similares no muestra opciones | Falta `api_token` o `tracker_url`. |
 | El `.torrent` desaparece de la carpeta | Comportamiento normal: el cliente torrent lo importa y lo borra. |
-| Los magnets no se descargan | El cliente no lee `.magnet` desde la carpeta (Transmission, Deluge). Usa `qbit_url`. |
+| Los magnets no se descargan | La carpeta vigilada no lee `.magnet` (Download Station, Transmission, Deluge). Usa `ds_url` o `qbit_url`. |
 | Error al montar un volumen en Synology | La carpeta del host no existe. Créala antes de desplegar. |
+
+---
+
+## Actualizar desde la versión anterior
+
+1. **Añade `tracker_url`** (p. ej. `tracker_url=https://hd-olimpo.club`). Sin ella, el bot ya no envía `api_token`, `rsskey` ni `cookies` a ningún sitio.
+2. Añade el volumen `/config` (registro y avisos). El registro ya no está en `/tmp/bot.log`.
+3. Si usas Download Station, configura `ds_url`, `ds_user` y `ds_pass` (ver [Download Station](#download-station)).
+4. Reconstruye la imagen: ahora el bot son varios archivos `.py` y requiere `python-telegram-bot[job-queue]`.
 
 ---
 
@@ -248,7 +318,20 @@ Problemas frecuentes:
 - Telegram limita a **20 MB** los archivos que un bot puede descargar. Para archivos mayores, envía el enlace.
 - Las opciones pendientes de elegir se pierden al reiniciar el contenedor.
 - La detección genérica de torrents en páginas HTML es heurística (enlaces con `download`, `torrent`, `descarga`…). Webs con descargas generadas por JavaScript pueden necesitar soporte específico.
+- `SYNO.DownloadStation2.Task` no está documentada por Synology; si una actualización de DSM la cambia, puede requerir ajustes.
+- Los nombres de algunos campos de la API (freeleech, doble subida) pueden variar entre versiones de UNIT3D; si no aparecen las marcas, revisa el registro.
 - yt-dlp depende de los cambios de cada plataforma. Reconstruye la imagen periódicamente.
+
+---
+
+## Desarrollo y tests
+
+Los tests usan respuestas simuladas del tracker y de DSM, sin conexión a Internet ni a Telegram:
+
+```bash
+pip install -r requirements.txt pytest
+python -m pytest -q tests
+```
 
 ---
 
@@ -256,15 +339,24 @@ Problemas frecuentes:
 
 ```
 .
-├── bot.py               # Aplicación (un solo módulo)
+├── bot.py               # Telegram: comandos, mensajes, botones y avisos
+├── analisis.py          # Qué hacer con cada enlace (tracker, torrent, vídeo, archivo, web)
+├── unit3d.py            # API de UNIT3D: búsquedas, versiones, fichas
+├── synology.py          # API de Download Station
+├── destinos.py          # Entrega a Download Station / qBittorrent / carpetas
+├── seguimiento.py       # Descargas pendientes de aviso (persistente)
+├── red.py               # HTTP: cookies por dominio, redirecciones, lecturas acotadas
+├── utilidades.py        # bencode, nombres, calidad, ocultar claves
+├── config.py            # Variables de entorno
+├── tests/               # pytest con respuestas simuladas
+├── requirements.txt
 ├── Dockerfile           # Imagen python:3.12-alpine + ffmpeg
 ├── docker-compose.yml   # Despliegue de referencia
 ├── .env.example         # Plantilla de variables (sin datos reales)
-├── .gitignore           # Excluye .env y cachés
 └── README.md
 ```
 
-Dependencias de Python: `python-telegram-bot 21.x`, `requests`, `beautifulsoup4`, `yt-dlp[default]`.
+Dependencias de Python: `python-telegram-bot[job-queue] 21.x`, `requests`, `beautifulsoup4`, `yt-dlp[default]`.
 
 ---
 

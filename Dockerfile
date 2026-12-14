@@ -8,15 +8,17 @@ ENV PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
     ruta=/home/descargas \
-    ruta_archivos=/home/archivos
-
-RUN apk add --no-cache ffmpeg \
- && pip install "python-telegram-bot==21.*" requests beautifulsoup4 "yt-dlp[default]" \
- && mkdir -p /home/descargas /home/archivos
+    ruta_archivos=/home/archivos \
+    ruta_config=/config
 
 WORKDIR /app
-COPY bot.py .
+COPY requirements.txt .
+RUN apk add --no-cache ffmpeg \
+ && pip install -r requirements.txt \
+ && mkdir -p /home/descargas /home/archivos /config
 
-VOLUME ["/home/descargas", "/home/archivos"]
+COPY *.py ./
+
+VOLUME ["/home/descargas", "/home/archivos", "/config"]
 
 CMD ["python", "/app/bot.py"]
