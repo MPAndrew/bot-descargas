@@ -6,7 +6,7 @@ services:
     build: .
     image: bot-descargas:latest
     pull_policy: build          # la imagen se construye aquí, no se descarga de Docker Hub
-    container_name: bot-descargas
+    container_name: ${nombre_contenedor:-bot-descargas}
     restart: unless-stopped
     environment:
       TZ: ${TZ:-Europe/Madrid}
