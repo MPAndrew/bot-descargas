@@ -1,10 +1,50 @@
+# Sirve igual para Portainer (stack de tipo "Repository") y para "docker compose up -d".
+# Los valores salen de las variables de entorno: en Portainer, de "Environment variables";
+# en la terminal, del archivo .env de esta carpeta (copia .env.example).
 services:
   bot-descargas:
     build: .
     image: bot-descargas:latest
-    container_name: bot-descargas
+    pull_policy: build          # la imagen se construye aquí, no se descarga de Docker Hub
+    container_name: ${nombre_contenedor:-bot-descargas}
     restart: unless-stopped
-    env_file: .env
+    environment:
+      TZ: ${TZ:-Europe/Madrid}
+      # Telegram
+      token: ${token:?Falta la variable token}
+      usuario1: ${usuario1:?Falta la variable usuario1}
+      usuario2: ${usuario2:-}
+      usuario3: ${usuario3:-}
+      grupo1: ${grupo1:-}
+      grupo2: ${grupo2:-}
+      # Tracker UNIT3D (HD-Olimpo)
+      tracker_url: ${tracker_url:-}
+      rsskey: ${rsskey:-}
+      api_token: ${api_token:-}
+      avisos_intervalo: ${avisos_intervalo:-1800}
+      cookies: ${cookies:-}
+      cookies_dominios: ${cookies_dominios:-}
+      # Download Station por API (opcional)
+      ds_url: ${ds_url:-}
+      ds_user: ${ds_user:-}
+      ds_pass: ${ds_pass:-}
+      ds_destino: ${ds_destino:-}
+      ds_destino_peliculas: ${ds_destino_peliculas:-}
+      ds_destino_series: ${ds_destino_series:-}
+      ds_avisar: ${ds_avisar:-si}
+      ds_intervalo: ${ds_intervalo:-300}
+      ds_verificar_ssl: ${ds_verificar_ssl:-si}
+      # qBittorrent (opcional)
+      qbit_url: ${qbit_url:-}
+      qbit_user: ${qbit_user:-}
+      qbit_pass: ${qbit_pass:-}
+      # Otros
+      guardar_magnet: ${guardar_magnet:-si}
+      max_descarga_gb: ${max_descarga_gb:-50}
+      PUID: ${PUID:-}
+      PGID: ${PGID:-}
     volumes:
-      - /ruta/a/carpeta_caliente:/home/descargas   # .torrent y .magnet (la que vigila tu cliente torrent)
-      - /ruta/a/descargas:/home/archivos           # vídeos y archivos directos
+      # Carpetas del NAS (deben existir antes de desplegar)
+      - ${carpeta_vigilada:?Falta carpeta_vigilada (la carpeta vigilada del cliente torrent)}:/home/descargas
+      - ${carpeta_descargas:?Falta carpeta_descargas (vídeos y archivos directos)}:/home/archivos
+      - ${carpeta_config:?Falta carpeta_config (registro del bot)}:/config
