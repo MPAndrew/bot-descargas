@@ -149,7 +149,7 @@ def _pagina(s, r, url):
     candidatos, magnets = buscar_enlaces(html, r.url_final)
     opciones, vistos = [], set()
     with ThreadPoolExecutor(max_workers=6) as pool:     # en paralelo: antes podía tardar minutos
-        for res in pool.map(lambda cu: _probar_candidato(s, cu, r.url_final), candidatos):
+        for res in pool.map(lambda cu: _probar_candidato(sesion(), cu, r.url_final), candidatos):
             if not res:
                 continue
             if res[0] == "magnet":

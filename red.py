@@ -63,7 +63,9 @@ def abrir(s, url, referer=None):
                 raise RedireccionMagnet(loc)
             url = urljoin(url, loc)
             continue
-        r.raise_for_status()
+        if r.status_code >= 400:
+            r.close()
+            r.raise_for_status()
         r.url_final = url
         return r
     raise Aviso("Demasiadas redirecciones.")
