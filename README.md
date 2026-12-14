@@ -138,6 +138,8 @@ Cada vez que se suben cambios, GitHub Actions pasa los tests, construye la image
 | `main` | `ghcr.io/mpandrew/bot-descargas:latest` |
 | otra rama | `ghcr.io/mpandrew/bot-descargas:<nombre-de-la-rama>` |
 
+> Si aparece `manifest unknown`, esa etiqueta todavía no existe: `latest` solo se publica después de la primera subida a `main` con este flujo. Comprueba las etiquetas disponibles en *Packages → bot-descargas* de GitHub.
+
 Así puedes añadir el bot a un stack existente sin construir nada en el NAS:
 
 ```yaml
@@ -391,6 +393,7 @@ Problemas frecuentes:
 | Error al montar un volumen en Synology | La carpeta del host no existe. Créala antes de desplegar. |
 | `exec: "git": executable file not found` | Has puesto `build: https://github.com/…` en un stack: el Docker de Synology no trae git. Usa un stack *Repository* o la imagen publicada. |
 | `pull access denied for bot-descargas` | Portainer intenta descargar una imagen que hay que construir: desactiva *Re-pull image* o usa `pull_policy: build`. |
+| `manifest unknown` al descargar de `ghcr.io` | Esa etiqueta no existe (nombre mal escrito, o `latest` antes de publicar `main`). |
 | `denied` / `unauthorized` al descargar de `ghcr.io` | La imagen publicada no es pública todavía (ver [Imagen ya construida](#imagen-ya-construida-para-un-stack-que-ya-tienes)). |
 | `Permission denied` al guardar archivos | El usuario de `PUID`/`PGID` no puede escribir en esa carpeta: dale permisos en DSM o quita `PUID`/`PGID`. |
 
