@@ -9,6 +9,8 @@ import logging
 import re
 from urllib.parse import urlparse
 
+import requests
+
 import config as C
 from destinos import guardar_torrent
 from red import abrir, es_tracker, leer, sesion
@@ -107,7 +109,8 @@ def opcion(base, t):
     partes = [f"{tipo} {res}".strip(), tam(a.get("size")) if a.get("size") else "",
               ("💀 0↑" if muerto else f"{seeders if seeders is not None else '?'}↑"),
               " ".join(marcas(a))]
-    return {"tipo": "torrent_url", "url": link, "nombre": nombre,
+    return {"tipo": "torrent_url", "url": link, "nombre": nombre, "id": str(tid or nombre),
+            "free": _num(a.get("freeleech", a.get("free", 0))),
             "categoria": a.get("category") or "", "categoria_id": a.get("category_id"),
             "base": " · ".join(p for p in partes if p),
             "titulo": titulo_limpio(nombre), "uploader": a.get("uploader") or "",
@@ -210,6 +213,15 @@ def interpretar_busqueda(texto):
 
 def buscar(texto, base=None):
     """Busca por nombre. Devuelve (opciones, ficha, descripción de la búsqueda)."""
+    ops, ficha, descripcion = buscar_todo(texto, base)
+    return ops[:C.MAX_RESULTADOS], ficha, descripcion
+
+
+def buscar_todo(texto, base=None, recientes=False):
+    """
+    Como buscar(), pero sin recortar los resultados.
+    Con recientes=True pide primero los más nuevos (para las alertas), por si hay más de 100.
+    """
     base = base or C.TRACKER
     if not base or not C.API_TOKEN:
         raise Aviso("Para buscar hace falta configurar <code>tracker_url</code> y <code>api_token</code>.")
@@ -221,12 +233,18 @@ def buscar(texto, base=None):
         params["seasonNumber"] = temporada
     if episodio is not None:
         params["episodeNumber"] = episodio
-    ops, ficha = filtrar(base, params)
+    if recientes:
+        try:
+            ops, ficha = filtrar(base, dict(params, sortField="created_at", sortDirection="desc"))
+        except requests.HTTPError:          # este UNIT3D no admite ese orden: sin él
+            ops, ficha = filtrar(base, params)
+    else:
+        ops, ficha = filtrar(base, params)
     if res:
         ops = [o for o in ops if orden_calidad(o["base"] + " " + o["nombre"]) == orden_calidad(res)]
     descripcion = " ".join(x for x in (nombre, f"S{temporada:02d}" if temporada is not None else "",
                                        f"E{episodio:02d}" if episodio is not None else "", res or "") if x)
-    return ops[:C.MAX_RESULTADOS], ficha, descripcion
+    return ops, ficha, descripcion
 
 
 def por_id_externo(imdb=None, tmdb=None, base=None):
@@ -236,6 +254,36 @@ def por_id_externo(imdb=None, tmdb=None, base=None):
     params = {"imdbId": int(imdb)} if imdb else {"tmdbId": int(tmdb)}
     ops, ficha = filtrar(base, params)
     return ops[:C.MAX_RESULTADOS], ficha
+
+
+# ---- Perfil ------------------------------------------------------------------------
+def _cifra(v, bytes_=False):
+    """Los UNIT3D devuelven unas veces números y otras texto ya formateado ('1.2 TiB')."""
+    if v is None or v == "":
+        return "?"
+    if bytes_ and (isinstance(v, (int, float)) or str(v).isdigit()):
+        return tam(v)
+    if isinstance(v, float):
+        return f"{v:.2f}"
+    return str(v)
+
+
+def perfil(base=None):
+    """Datos de tu cuenta: {usuario, grupo, subido, bajado, ratio, buffer, seeding, leeching, bonus, hnr}."""
+    base = base or C.TRACKER
+    if not base or not C.API_TOKEN:
+        raise Aviso("Para ver el perfil hace falta <code>tracker_url</code> y <code>api_token</code>.")
+    a = atributos(_get(base, "/api/user"))
+    grupo = a.get("group")
+    if isinstance(grupo, dict):
+        grupo = grupo.get("name")
+    hnr = a.get("hit_and_runs", a.get("hitandruns", a.get("hnr")))
+    return {"usuario": a.get("username") or "?", "grupo": grupo or "",
+            "subido": _cifra(a.get("uploaded"), True), "bajado": _cifra(a.get("downloaded"), True),
+            "ratio": _cifra(a.get("ratio")), "buffer": _cifra(a.get("buffer"), True),
+            "seeding": _cifra(a.get("seeding")), "leeching": _cifra(a.get("leeching")),
+            "bonus": _cifra(a.get("seedbonus", a.get("bonus"))),
+            "hnr": None if hnr is None else _num(hnr)}
 
 
 def ruta_unit3d(url):

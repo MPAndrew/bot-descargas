@@ -32,6 +32,8 @@ Proyecto derivado de [tzinm/descargas-bcpt](https://github.com/tzinm/descargas-b
 | Entrada | Comportamiento |
 |---|---|
 | `/buscar Dune 2160p` o solo el título (en privado) | Busca en el tracker por la API. Un botón por versión con resolución, tamaño, seeders y marcas (🆓 freeleech, ×2 doble subida, DV/HDR/Atmos). Admite `S03E02`, `S03` o `temporada 3`. |
+| `/avisar Dune 2160p` | Revisa el tracker cada 30 minutos y te avisa cuando aparece una versión **nueva**, con botón para descargarla. Añade `free` para que solo avise si está en freeleech. `/avisos` para verlos y borrarlos. |
+| `/perfil` | Tu cuenta en el tracker: subido, bajado, ratio, buffer, seeding, bonus y H&R. |
 | Enlace de IMDb o TMDB, o `tt1234567` suelto | Muestra las versiones de ese título que hay en el tracker. |
 | Ficha UNIT3D `…/torrents/<id>` | Descarga el `.torrent` vía API o clave RSS. Responde con carátula, título, uploader, tipo y enlace. |
 | Página de similares UNIT3D `…/torrents/similar/<cat>.<tmdb>` | Muestra la carátula y un botón por versión. |
@@ -44,7 +46,7 @@ Proyecto derivado de [tzinm/descargas-bcpt](https://github.com/tzinm/descargas-b
 | Fotos (pósters) | Se ignoran; solo se procesan los enlaces del pie de foto. |
 | Varios elementos en un mensaje | Se procesan todos, de forma independiente. |
 
-Comandos: `/buscar`, `/estado` (descargas en curso en Download Station), `/ayuda` (o `/start`).
+Comandos: `/buscar`, `/avisar`, `/avisos`, `/perfil`, `/estado` (descargas en curso en Download Station), `/ayuda` (o `/start`).
 
 Otras características:
 
@@ -74,6 +76,8 @@ Telegram ──► bot.py (python-telegram-bot, polling)
                 │    └─ HTML → buscar_enlaces() → validar candidatos → elegir
                 │
                 ├─ /buscar → unit3d.buscar()  (solo dominios de tracker_url)
+                ├─ /perfil → unit3d.perfil()  (/api/user)
+                ├─ /avisar → avisos.json ──► revisión periódica ──► mensaje con botones
                 │
                 └─ destinos
                      ├─ Download Station API  (synology.py)  ──► seguimiento → aviso al terminar
@@ -231,7 +235,8 @@ Toda la configuración se hace con variables de entorno. Hay una plantilla en [`
 |---|---|
 | `tracker_url` | URL del tracker, p. ej. `https://hd-olimpo.club`. Admite varios separados por comas. **Sin ella no se usan `api_token`, `rsskey` ni `cookies`.** |
 | `rsskey` | Clave RSS del perfil. Permite descargar `/torrent/download/<id>.<rsskey>` sin sesión. |
-| `api_token` | Clave API del perfil. Habilita `/buscar`, IMDb/TMDB, las páginas de similares, las carátulas y los metadatos. |
+| `api_token` | Clave API del perfil. Habilita `/buscar`, `/avisar`, `/perfil`, IMDb/TMDB, las páginas de similares, las carátulas y los metadatos. |
+| `avisos_intervalo` | Cada cuántos segundos se revisan los avisos de `/avisar`. Por defecto `1800` (30 min); mínimo `600`. |
 
 ### Download Station
 
@@ -282,7 +287,7 @@ Prioridad para los torrents: Download Station (`ds_url`) → qBittorrent (`qbit_
 |---|---|
 | `/home/descargas` | Carpeta vigilada del cliente torrent (solo si no usas una API). |
 | `/home/archivos` | Vídeos de yt-dlp, descargas directas y archivos recibidos. |
-| `/config` | `bot.log` (con rotación) y `seguimiento.json` (avisos pendientes). |
+| `/config` | `bot.log` (con rotación), `avisos.json` (alertas de `/avisar`) y `seguimiento.json` (descargas pendientes de aviso). |
 
 En el compose, la carpeta del NAS de cada volumen se indica con `carpeta_vigilada`, `carpeta_descargas` y `carpeta_config`. Con `docker run` o en un stack propio, se ponen directamente en `-v` / `volumes:`.
 
@@ -319,6 +324,8 @@ magnet:?xt=urn:btih:…
 
 En privado, si escribes solo un título (sin enlaces), el bot lo busca en el tracker.
 
+**Avisos.** `/avisar The Bear S04 2160p` guarda la búsqueda y marca como vistas las versiones que ya existen. Cada 30 minutos vuelve a buscar y, si hay alguna nueva, te manda un mensaje con un botón 📥 por versión y otro 🔕 para dejar de avisar. Con `free` (`/avisar Dune 2160p free`) solo avisa de versiones en freeleech, también si una que ya existía pasa a estarlo. `/avisos` muestra tus avisos; pulsa uno para borrarlo. Máximo 20 por chat.
+
 También puedes reenviar un mensaje con formato de ficha (título, uploader, tipo, enlace) o un póster con el enlace en el pie: el bot extrae el enlace y descarta la imagen.
 
 Flujo de respuesta:
@@ -341,7 +348,8 @@ Leyenda de los botones del tracker: `🆓` freeleech (o `🆓50%` parcial), `×2
 | `GET /api/torrents/<id>` | Metadatos: nombre, categoría, tipo, resolución, tamaño, uploader, freeleech, `meta.poster`, `download_link`. |
 | `GET /api/torrents/filter?tmdbId=…&categories[]=…` | Versiones de un mismo título (página de similares y enlaces de TMDB). |
 | `GET /api/torrents/filter?imdbId=…` | Enlaces de IMDb. |
-| `GET /api/torrents/filter?name=…&seasonNumber=…&episodeNumber=…` | `/buscar`. |
+| `GET /api/torrents/filter?name=…&seasonNumber=…&episodeNumber=…` | `/buscar` y `/avisar` (este último pide los más recientes primero, si el tracker lo admite). |
+| `GET /api/user` | `/perfil`. |
 | `GET /torrent/download/<id>.<rsskey>` | Descarga del `.torrent` sin sesión. |
 | `GET /torrents/download/<id>` | Descarga con sesión (requiere `cookies`). |
 
@@ -412,7 +420,7 @@ Problemas frecuentes:
 ## Limitaciones conocidas
 
 - Telegram limita a **20 MB** los archivos que un bot puede descargar. Para archivos mayores, envía el enlace.
-- Las opciones pendientes de elegir se pierden al reiniciar el contenedor.
+- Las opciones pendientes de elegir se pierden al reiniciar el contenedor (los avisos no: se guardan en `/config`). Los botones de un aviso duran 7 días; después, usa `/buscar`.
 - La detección genérica de torrents en páginas HTML es heurística (enlaces con `download`, `torrent`, `descarga`…). Webs con descargas generadas por JavaScript pueden necesitar soporte específico.
 - `SYNO.DownloadStation2.Task` no está documentada por Synology; si una actualización de DSM la cambia, puede requerir ajustes.
 - Los nombres de algunos campos de la API (freeleech, doble subida) pueden variar entre versiones de UNIT3D; si no aparecen las marcas, revisa el registro.
@@ -441,6 +449,7 @@ python -m pytest -q tests
 ├── synology.py          # API de Download Station
 ├── destinos.py          # Entrega a Download Station / qBittorrent / carpetas
 ├── seguimiento.py       # Descargas pendientes de aviso (persistente)
+├── avisos.py            # Alertas de /avisar (persistente)
 ├── red.py               # HTTP: cookies por dominio, redirecciones, lecturas acotadas
 ├── utilidades.py        # bencode, nombres, calidad, ocultar claves
 ├── config.py            # Variables de entorno

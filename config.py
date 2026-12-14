@@ -75,6 +75,10 @@ DS_DESTINO_SERIES = _texto("ds_destino_series").strip("/")
 DS_AVISAR = _si("ds_avisar", "si")                # avisar cuando termina una descarga
 DS_INTERVALO = max(60, _entero("ds_intervalo", 300))
 
+# ---- Alertas (/avisar) -------------------------------------------------------
+AVISOS_INTERVALO = max(600, _entero("avisos_intervalo", 1800))   # segundos; mínimo 10 min
+CADUCIDAD_BOTONES_AVISO = 7 * 24 * 3600                          # botones de un aviso: 7 días
+
 # ---- Límites ----------------------------------------------------------------
 MAX_TORRENT_BYTES = 10 * 1024 * 1024
 MAX_CANDIDATOS = 15

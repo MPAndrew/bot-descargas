@@ -34,9 +34,11 @@ from telegram.ext import (Application, CallbackQueryHandler, CommandHandler, Con
                           MessageHandler, filters)
 
 import analisis
+import avisos
 import config as C
 import seguimiento
 import synology
+import unit3d
 from destinos import guardar_magnet, guardar_torrent
 from utilidades import (Aviso, enmascarar, esc, extraer_elementos, info_torrent, limpiar,
                         ruta_libre, tam)
@@ -175,19 +177,19 @@ def texto_error(e):
 # --------------------------------------------------------------------------
 # Opciones con botones (caducan para no acumular torrents en memoria)
 # --------------------------------------------------------------------------
-def guardar_opciones(context, opciones):
+def guardar_opciones(context, opciones, caducidad=None):
     ahora = time.time()
     pendientes = context.bot_data.setdefault("opciones", {})
-    for k in [k for k, v in pendientes.items() if ahora - v["t"] > C.CADUCIDAD_BOTONES]:
+    for k in [k for k, v in pendientes.items() if ahora - v["t"] > v.get("cad", C.CADUCIDAD_BOTONES)]:
         del pendientes[k]
     clave = uuid.uuid4().hex[:10]
-    pendientes[clave] = {"t": ahora, "ops": opciones}
+    pendientes[clave] = {"t": ahora, "ops": opciones, "cad": caducidad or C.CADUCIDAD_BOTONES}
     return clave
 
 
 def sacar_opciones(context, clave):
     v = context.bot_data.setdefault("opciones", {}).pop(clave, None)
-    if not v or time.time() - v["t"] > C.CADUCIDAD_BOTONES:
+    if not v or time.time() - v["t"] > v.get("cad", C.CADUCIDAD_BOTONES):
         return None
     return v["ops"]
 
@@ -283,6 +285,8 @@ AYUDA = """<b>Qué puedes mandarme</b>
 
 🔗 Ficha o «similares» de tu tracker → descargo el .torrent o te dejo elegir versión
 🔎 <code>/buscar Dune 2160p</code> o <code>/buscar The Bear S03E02</code> → busco en el tracker
+🔔 <code>/avisar Dune 2160p</code> → te aviso cuando aparezca una versión nueva (añade <code>free</code> para solo freeleech). <code>/avisos</code> para verlos y borrarlos
+👤 <code>/perfil</code> → tu ratio, buffer y H&amp;R en el tracker
 🎞 Enlace de IMDb o TMDB (o un <code>tt1234567</code>) → versiones disponibles en el tracker
 🧲 Magnet, hash o .torrent → al cliente de torrents
 🎬 YouTube, X, Instagram, TikTok… → eliges calidad o solo audio
@@ -343,6 +347,134 @@ async def cmd_estado(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await msg.reply_text(texto_error(e), parse_mode=ParseMode.HTML)
         return
     await msg.reply_text(texto_estado(tareas), parse_mode=ParseMode.HTML)
+
+
+# --------------------------------------------------------------------------
+# /perfil
+# --------------------------------------------------------------------------
+def texto_perfil(p):
+    hnr = p["hnr"]
+    lineas = [f"👤 <b>{esc(p['usuario'])}</b>" + (f" · {esc(p['grupo'])}" if p["grupo"] else ""), "",
+              f"⬆️ Subido: {esc(p['subido'])}", f"⬇️ Bajado: {esc(p['bajado'])}",
+              f"⚖️ Ratio: <b>{esc(p['ratio'])}</b>", f"🛟 Buffer: {esc(p['buffer'])}", "",
+              f"🌱 Compartiendo: {esc(p['seeding'])}", f"📥 Descargando: {esc(p['leeching'])}",
+              f"💰 Bonus: {esc(p['bonus'])}"]
+    if hnr is not None:
+        lineas.append("✅ Sin H&amp;R" if hnr == 0 else f"⚠️ <b>H&amp;R: {hnr}</b>")
+    return "\n".join(lineas)
+
+
+async def cmd_perfil(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not autorizado(update):
+        return await denegar(update)
+    msg = update.effective_message
+    try:
+        p = await asyncio.to_thread(unit3d.perfil)
+    except Exception as e:
+        if not isinstance(e, (Aviso, requests.RequestException)):
+            log.exception("Error en /perfil")
+        await msg.reply_text(texto_error(e), parse_mode=ParseMode.HTML)
+        return
+    await msg.reply_text(texto_perfil(p), parse_mode=ParseMode.HTML)
+
+
+# --------------------------------------------------------------------------
+# /avisar y /avisos
+# --------------------------------------------------------------------------
+def buscar_para_aviso(busqueda):
+    return unit3d.buscar_todo(busqueda, recientes=True)[0]
+
+
+async def cmd_avisar(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not autorizado(update):
+        return await denegar(update)
+    msg = update.effective_message
+    texto = " ".join(context.args or []).strip()
+    if not texto:
+        await msg.reply_text("Uso: <code>/avisar título [S01E02] [2160p|1080p|720p] [free]</code>\n"
+                             "Ejemplo: <code>/avisar Dune Part Two 2160p</code>\n"
+                             "Con <code>free</code> solo te aviso si sale en freeleech.\n"
+                             "Para ver o borrar tus avisos: /avisos", parse_mode=ParseMode.HTML)
+        return
+    busqueda, solo_free = avisos.interpretar(texto)
+    try:
+        ops = await asyncio.to_thread(buscar_para_aviso, busqueda)   # también valida la búsqueda
+    except Exception as e:
+        await msg.reply_text(texto_error(e), parse_mode=ParseMode.HTML)
+        return
+    a = avisos.global_().añadir(msg.chat_id, busqueda, solo_free, avisos.ya_vistos(ops, solo_free))
+    if a is None:
+        await msg.reply_text(f"⚠️ Ya tienes {avisos.MAX_POR_CHAT} avisos. Borra alguno con /avisos.")
+        return
+    minutos = C.AVISOS_INTERVALO // 60
+    lineas = [f"🔔 Te avisaré cuando aparezca algo nuevo para «{esc(avisos.descripcion(a))}».",
+              f"Lo reviso cada {minutos} minutos."]
+    if ops:
+        lineas.append(f"Ahora mismo ya hay {len(ops)}; para verlas: <code>/buscar {esc(busqueda)}</code>")
+    await msg.reply_text("\n".join(lineas), parse_mode=ParseMode.HTML)
+
+
+def teclado_avisos(lista):
+    return InlineKeyboardMarkup([[InlineKeyboardButton(f"🗑 {avisos.descripcion(a)}"[:64],
+                                                       callback_data=f"av|del|{a['id']}")] for a in lista])
+
+
+async def cmd_avisos(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not autorizado(update):
+        return await denegar(update)
+    msg = update.effective_message
+    lista = avisos.global_().de_chat(msg.chat_id)
+    if not lista:
+        await msg.reply_text("No tienes avisos. Crea uno con <code>/avisar título</code>.",
+                             parse_mode=ParseMode.HTML)
+        return
+    await msg.reply_text(f"🔔 Tienes {len(lista)} avisos. Pulsa uno para borrarlo:",
+                         reply_markup=teclado_avisos(lista))
+
+
+async def cb_avisos(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    q = update.callback_query
+    if not autorizado(update):
+        await q.answer("No autorizado")
+        return
+    partes = q.data.split("|")
+    if len(partes) == 3 and partes[1] == "del":
+        borrado = avisos.global_().borrar(q.message.chat_id, partes[2])
+        await q.answer("Aviso borrado" if borrado else "Ese aviso ya no existe")
+        lista = avisos.global_().de_chat(q.message.chat_id)
+        try:
+            if q.message.text and q.message.text.startswith("🔔 Tienes"):     # la lista de /avisos
+                if lista:
+                    await q.edit_message_text(f"🔔 Tienes {len(lista)} avisos. Pulsa uno para borrarlo:",
+                                              reply_markup=teclado_avisos(lista))
+                else:
+                    await q.edit_message_text("🔕 Ya no tienes avisos.")
+            else:                                                             # un aviso recibido
+                await q.edit_message_reply_markup(reply_markup=None)
+        except Exception as e:
+            log.warning("No se pudo actualizar la lista de avisos (%s)", e)
+    else:
+        await q.answer()
+
+
+async def revisar_avisos(context: ContextTypes.DEFAULT_TYPE):
+    """Tarea periódica: busca novedades para cada aviso y manda un mensaje con botones."""
+    av = avisos.global_()
+    if not av.lista:
+        return
+    for a, nuevas in await asyncio.to_thread(av.revisar, buscar_para_aviso):
+        nuevas = nuevas[:10]
+        clave = guardar_opciones(context, nuevas, caducidad=C.CADUCIDAD_BOTONES_AVISO)
+        botones = [[InlineKeyboardButton(("📥 " + o["etiqueta"])[:64], callback_data=f"{clave}|{i}")]
+                   for i, o in enumerate(nuevas)]
+        botones.append([InlineKeyboardButton("🔕 Dejar de avisar", callback_data=f"av|del|{a['id']}")])
+        texto = (f"🔔 <b>Novedad para «{esc(avisos.descripcion(a))}»</b>\n"
+                 + "\n".join(f"• {esc(o['nombre'])}" for o in nuevas))
+        try:
+            await context.bot.send_message(a["chat"], texto[:4000], parse_mode=ParseMode.HTML,
+                                           reply_markup=InlineKeyboardMarkup(botones))
+        except Exception as e:
+            log.warning("No se pudo mandar el aviso al chat %s: %s", a["chat"], e)
 
 
 async def editar_eleccion(q, texto):
@@ -475,6 +607,11 @@ async def error(update, context):
 async def al_arrancar(app: Application):
     # Más hilos para que varias descargas largas (yt-dlp, archivos) no bloqueen al resto
     asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(max_workers=16))
+    if C.TRACKER and C.API_TOKEN:
+        if app.job_queue:
+            app.job_queue.run_repeating(revisar_avisos, interval=C.AVISOS_INTERVALO, first=120)
+        else:
+            log.warning("Sin job-queue: /avisar no funcionará (instala python-telegram-bot[job-queue]).")
     if synology.cliente() and C.DS_AVISAR:
         if app.job_queue:
             app.job_queue.run_repeating(revisar_descargas, interval=C.DS_INTERVALO, first=60)
@@ -502,9 +639,13 @@ def main():
     app.add_handler(CommandHandler(["start", "ayuda", "help"], cmd_ayuda))
     app.add_handler(CommandHandler("buscar", cmd_buscar))
     app.add_handler(CommandHandler("estado", cmd_estado))
+    app.add_handler(CommandHandler("perfil", cmd_perfil))
+    app.add_handler(CommandHandler("avisar", cmd_avisar))
+    app.add_handler(CommandHandler("avisos", cmd_avisos))
     app.add_handler(MessageHandler(filters.Document.ALL | filters.VIDEO | filters.AUDIO
                                    | filters.VOICE | filters.PHOTO, recibir_fichero))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, recibir_texto))
+    app.add_handler(CallbackQueryHandler(cb_avisos, pattern=r"^av\|"))
     app.add_handler(CallbackQueryHandler(elegir))
     app.add_error_handler(error)
     destino = ("Download Station" if synology.cliente() else

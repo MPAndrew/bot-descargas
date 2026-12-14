@@ -116,10 +116,12 @@ def cfg(monkeypatch, tmp_path):
                "RUTA_CONFIG": str(tmp_path / "config"), "MAX_DESCARGA_GB": 50, "MARGEN_DISCO_GB": 0}
     for k, v in valores.items():
         monkeypatch.setattr(C, k, v)
-    import synology
+    import avisos
     import seguimiento
+    import synology
     monkeypatch.setattr(synology, "_cliente", None)
     monkeypatch.setattr(seguimiento, "_seguimiento", None)
+    monkeypatch.setattr(avisos, "_avisos", None)
     return C
 
 

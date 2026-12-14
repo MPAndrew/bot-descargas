@@ -21,6 +21,7 @@ services:
       tracker_url: ${tracker_url:-}
       rsskey: ${rsskey:-}
       api_token: ${api_token:-}
+      avisos_intervalo: ${avisos_intervalo:-1800}
       cookies: ${cookies:-}
       cookies_dominios: ${cookies_dominios:-}
       # Download Station por API (opcional)
