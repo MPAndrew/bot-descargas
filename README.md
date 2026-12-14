@@ -262,7 +262,7 @@ Toda la configuración se hace con variables de entorno. Hay una plantilla en [`
 | `qbit_user` / `qbit_pass` | — | Credenciales de la Web UI de qBittorrent. |
 | `guardar_magnet` | `si` | `no` para rechazar magnets cuando no hay cliente por API. |
 | `max_descarga_gb` | `50` | Tamaño máximo de una descarga directa o de yt-dlp. `0` = sin límite. |
-| `PUID` / `PGID` | — | Usuario y grupo con los que se ejecuta el bot (en Synology, p. ej. `1026` y `100`). |
+| `PUID` / `PGID` | — | Usuario y grupo con los que se ejecuta el bot (en Synology, p. ej. `1026` y `100`). Si solo pones `PUID`, el grupo será el mismo número (nunca root). |
 | `ruta` | `/home/descargas` | Ruta interna de destino de torrents (carpeta vigilada). |
 | `ruta_archivos` | `/home/archivos` | Ruta interna de destino de vídeos y archivos. |
 | `ruta_config` | `/config` | Registro y estado persistente. |

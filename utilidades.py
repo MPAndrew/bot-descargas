@@ -34,7 +34,23 @@ def limpiar(nombre, por_defecto="descarga"):
     nombre = os.path.basename(unquote(nombre or "")).strip().strip("'\"")
     nombre = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "_", nombre)
     nombre = nombre.lstrip(".")          # sin ficheros ocultos ni "." / ".."
-    return (nombre or f"{por_defecto}-{uuid.uuid4().hex[:8]}")[:200]
+    return recortar(nombre or f"{por_defecto}-{uuid.uuid4().hex[:8]}")
+
+
+def recortar(nombre, max_bytes=180):
+    """
+    Recorta a max_bytes en UTF-8 conservando la extensión. Los sistemas de archivos admiten
+    255 bytes, no 255 caracteres: un título con acentos o en japonés los supera antes.
+    Se deja margen para ".torrent", ".part" y " (12)".
+    """
+    if len(nombre.encode("utf-8")) <= max_bytes:
+        return nombre
+    base, ext = os.path.splitext(nombre)
+    if len(ext.encode("utf-8")) > 20:
+        base, ext = nombre, ""
+    sitio = max_bytes - len(ext.encode("utf-8"))
+    base = base.encode("utf-8")[:sitio].decode("utf-8", "ignore").rstrip()
+    return base + ext
 
 
 def nombre_torrent(nombre):
@@ -158,7 +174,7 @@ _IMDB_SUELTO = re.compile(r"(?<![\w/])(tt\d{6,9})\b")
 def extraer_elementos(texto, enlaces_ocultos=()):
     """Todos los enlaces, magnets, hashes e IDs de IMDb de un texto."""
     texto = texto or ""
-    items = list(enlaces_ocultos)
+    items = [u for u in enlaces_ocultos if re.match(r"(?i)(https?://|magnet:\?)", u or "")]
     items += [u.rstrip(").,;]") for u in re.findall(r"(?:https?://|magnet:\?)[^\s<>\"']+", texto)]
     for h in _HASH.findall(texto):
         if f"btih:{h}" not in texto:

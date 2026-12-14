@@ -80,15 +80,18 @@ def soltar_privilegios():
             os.makedirs(carpeta, exist_ok=True)
         except OSError:
             pass
+    # Sin PGID se usa el mismo número que PUID: nunca se conserva el grupo root (0)
+    gid = C.PGID if C.PGID >= 0 else C.PUID
+    if C.PGID < 0:
+        log.warning("PUID sin PGID: uso gid=%s. Define PGID (en Synology suele ser 100).", gid)
     try:   # la carpeta de configuración es del bot; las de descargas son del usuario
         for raiz, dirs, archivos in os.walk(C.RUTA_CONFIG):
             for n in [raiz] + [os.path.join(raiz, x) for x in dirs + archivos]:
-                os.chown(n, C.PUID, C.PGID if C.PGID >= 0 else -1)
+                os.chown(n, C.PUID, gid, follow_symlinks=False)
     except OSError as e:
         log.warning("No se pudo cambiar el dueño de %s (%s)", C.RUTA_CONFIG, e)
-    if C.PGID >= 0:
-        os.setgroups([])
-        os.setgid(C.PGID)
+    os.setgroups([])
+    os.setgid(gid)
     os.setuid(C.PUID)
     os.umask(0o002)
     log.info("Ejecutando como uid=%s gid=%s", os.getuid(), os.getgid())
@@ -527,6 +530,9 @@ async def elegir(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await editar_eleccion(q, "\n".join(lineas))
 
 
+MAX_TORRENTS_ZIP = 50
+
+
 def guardar_fichero(data, nombre):
     """Trabajo bloqueante de recibir_fichero: torrent, zip con torrents o archivo normal."""
     hechos = []
@@ -535,11 +541,18 @@ def guardar_fichero(data, nombre):
     elif data[:2] == b"PK" and nombre.lower().endswith(".zip"):
         try:
             with zipfile.ZipFile(io.BytesIO(data)) as zf:
-                for zi in zf.infolist():
-                    if zi.filename.lower().endswith(".torrent") and zi.file_size <= C.MAX_TORRENT_BYTES:
-                        contenido = zf.read(zi)
-                        if info_torrent(contenido):
-                            hechos.append(guardar_torrent(contenido, os.path.basename(zi.filename)))
+                candidatos = [zi for zi in zf.infolist()
+                              if zi.filename.lower().endswith(".torrent") and zi.file_size <= C.MAX_TORRENT_BYTES]
+                if len(candidatos) > MAX_TORRENTS_ZIP:
+                    raise Aviso(f"El zip tiene {len(candidatos)} torrents; el máximo es {MAX_TORRENTS_ZIP}.")
+                for zi in candidatos:
+                    contenido = zf.read(zi)
+                    if not info_torrent(contenido):
+                        continue
+                    try:
+                        hechos.append(guardar_torrent(contenido, os.path.basename(zi.filename)))
+                    except Exception as e:
+                        hechos.append(f"⚠️ {os.path.basename(zi.filename)}: {enmascarar(e)}")
         except zipfile.BadZipFile:
             pass
     if not hechos:   # archivo normal (o zip sin torrents)
@@ -575,7 +588,8 @@ async def recibir_fichero(update: Update, context: ContextTypes.DEFAULT_TYPE):
         log.exception("Error con el fichero %s", nombre)
         await msg.reply_text(texto_error(e), parse_mode=ParseMode.HTML)
         return
-    await msg.reply_text("✅ " + "\n✅ ".join(esc(h) for h in hechos), parse_mode=ParseMode.HTML)
+    await msg.reply_text("\n".join(esc(h) if h.startswith("⚠️") else "✅ " + esc(h) for h in hechos),
+                         parse_mode=ParseMode.HTML)
 
     if msg.caption:   # enlaces en el pie del archivo
         for item in elementos_de(msg):
