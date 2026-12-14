@@ -473,3 +473,4 @@ Dependencias de Python: `python-telegram-bot[job-queue] 21.x`, `requests`, `beau
 - **MPAndrew**: contribuciones al proyecto.
 - **AlbaAsca**: contribuciones al proyecto.
 - **tzinm**: proyecto original [descargas-bcpt](https://github.com/tzinm/descargas-bcpt), base de este bot.
+- **loscorrales**: contribuciones al proyecto.
