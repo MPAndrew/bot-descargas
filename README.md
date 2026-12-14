@@ -99,7 +99,7 @@ Decisiones de diseño:
 - Un cliente torrent: **Download Station** (recomendado, por API), qBittorrent con Web UI, o cualquier cliente con **carpeta vigilada**.
 - Opcional: clave RSS y clave API de tu cuenta en un tracker UNIT3D.
 
-Imagen base: `python:3.12-alpine` + `ffmpeg`. Arquitecturas soportadas: las de la imagen base (amd64, arm64, armv7).
+Imagen base: `python:3.12-alpine` + `ffmpeg`. La imagen publicada en `ghcr.io` es para **amd64** (Synology Intel/AMD) y **arm64**; para otras arquitecturas (armv7), constrúyela en el propio NAS.
 
 ---
 
@@ -131,7 +131,7 @@ El Docker de Synology no incluye `git`, así que **no funciona** poner `build: h
 
 ### Imagen ya construida (para un stack que ya tienes)
 
-Cada vez que se suben cambios, GitHub Actions construye la imagen (amd64 y arm64) y la publica en GitHub Packages:
+Cada vez que se suben cambios, GitHub Actions pasa los tests, construye la imagen (amd64 y arm64) y la publica en GitHub Packages:
 
 | Rama | Imagen |
 |---|---|
@@ -157,12 +157,41 @@ Así puedes añadir el bot a un stack existente sin construir nada en el NAS:
       - /volume1/docker/bot-descargas/config:/config
 ```
 
-Para actualizar, en Portainer: **Update the stack** con **Re-pull image** activado. La imagen tiene que ser pública (en GitHub: *Packages → bot-descargas → Package settings → Change visibility → Public*); si no, Portainer necesita un registro `ghcr.io` con un token de GitHub.
+Para actualizar, en Portainer: **Update the stack** con **Re-pull image** activado.
 
-### Docker Compose (terminal)
+La imagen tiene que ser **pública** (en GitHub: *Packages → bot-descargas → Package settings → Change visibility → Public*). Si prefieres mantenerla privada, añade en Portainer un registro `ghcr.io` (*Registries → Add registry → Custom registry*) con tu usuario de GitHub y un token *classic* con solo el permiso `read:packages`; la contraseña de la cuenta no sirve.
+
+### Contenedor suelto por SSH (sin compose)
+
+Útil para probar sin tocar ningún stack. Como root (`sudo -i`):
 
 ```bash
-git clone <url-de-este-repositorio> bot-descargas
+mkdir -p /volume1/docker/bot-descargas/config
+cd /volume1/docker/bot-descargas
+vi bot.env            # variables, una por línea y SIN comillas:
+                      #   token=…  usuario1=…  tracker_url=https://hd-olimpo.club  rsskey=…  api_token=…
+                      #   TZ=Europe/Madrid  PUID=1026  PGID=100   (PUID/PGID: ver «id TU_USUARIO»)
+chmod 600 bot.env
+
+docker pull ghcr.io/mpandrew/bot-descargas:latest
+docker run -d \
+  --name bot-descargas \
+  --restart unless-stopped \
+  --env-file /volume1/docker/bot-descargas/bot.env \
+  -v /volume1/RUTA/CARPETA_VIGILADA:/home/descargas \
+  -v /volume1/RUTA/DESCARGAS:/home/archivos \
+  -v /volume1/docker/bot-descargas/config:/config \
+  ghcr.io/mpandrew/bot-descargas:latest
+```
+
+Para actualizar: `docker pull` de la misma imagen, `docker rm -f bot-descargas` y otra vez el `docker run`.
+
+> Si ya tienes otro bot con el mismo token funcionando, páralo antes (`docker stop NOMBRE`): dos instancias con el mismo token no pueden funcionar a la vez.
+
+### Docker Compose (terminal, construyendo la imagen)
+
+```bash
+git clone https://github.com/MPAndrew/bot-descargas bot-descargas
 cd bot-descargas
 cp .env.example .env          # rellenar credenciales y carpetas
 docker compose up -d --build
@@ -232,6 +261,17 @@ Toda la configuración se hace con variables de entorno. Hay una plantilla en [`
 | `ruta_config` | `/config` | Registro y estado persistente. |
 | `TZ` | — | Zona horaria de los registros. |
 
+### Solo para el `docker-compose.yml`
+
+Estas variables no las lee el bot: el compose las usa para montar los volúmenes y nombrar el contenedor.
+
+| Variable | Por defecto | Descripción |
+|---|---|---|
+| `carpeta_vigilada` | — (obligatoria) | Carpeta del NAS montada en `/home/descargas`. |
+| `carpeta_descargas` | — (obligatoria) | Carpeta del NAS montada en `/home/archivos`. |
+| `carpeta_config` | — (obligatoria) | Carpeta del NAS montada en `/config`. |
+| `nombre_contenedor` | `bot-descargas` | Nombre del contenedor (útil para probar junto a otro). |
+
 Prioridad para los torrents: Download Station (`ds_url`) → qBittorrent (`qbit_url`) → carpeta vigilada (`ruta`).
 
 ### Volúmenes
@@ -242,7 +282,7 @@ Prioridad para los torrents: Download Station (`ds_url`) → qBittorrent (`qbit_
 | `/home/archivos` | Vídeos de yt-dlp, descargas directas y archivos recibidos. |
 | `/config` | `bot.log` (con rotación) y `seguimiento.json` (avisos pendientes). |
 
-En el compose, la carpeta del NAS de cada volumen se indica con `carpeta_vigilada`, `carpeta_descargas` y `carpeta_config`.
+En el compose, la carpeta del NAS de cada volumen se indica con `carpeta_vigilada`, `carpeta_descargas` y `carpeta_config`. Con `docker run` o en un stack propio, se ponen directamente en `-v` / `volumes:`.
 
 ---
 
@@ -330,7 +370,8 @@ La autenticación de la API usa `Authorization: Bearer <api_token>` (y `api_toke
 |---|---|
 | Ver el registro | `docker logs bot-descargas` o `/config/bot.log` |
 | Reiniciar | `docker restart bot-descargas` |
-| Actualizar yt-dlp y dependencias | `docker compose build --no-cache && docker compose up -d` |
+| Actualizar (imagen publicada) | Portainer: *Update the stack* con *Re-pull image*. SSH: `docker pull …` + `docker rm -f` + `docker run` |
+| Actualizar (construida en el NAS) | `docker compose build --no-cache && docker compose up -d` |
 | Comprobar las variables (sin mostrar valores) | `docker exec bot-descargas sh -c 'env \| cut -d= -f1'` |
 
 Problemas frecuentes:
@@ -348,6 +389,10 @@ Problemas frecuentes:
 | El `.torrent` desaparece de la carpeta | Comportamiento normal: el cliente torrent lo importa y lo borra. |
 | Los magnets no se descargan | La carpeta vigilada no lee `.magnet` (Download Station, Transmission, Deluge). Usa `ds_url` o `qbit_url`. |
 | Error al montar un volumen en Synology | La carpeta del host no existe. Créala antes de desplegar. |
+| `exec: "git": executable file not found` | Has puesto `build: https://github.com/…` en un stack: el Docker de Synology no trae git. Usa un stack *Repository* o la imagen publicada. |
+| `pull access denied for bot-descargas` | Portainer intenta descargar una imagen que hay que construir: desactiva *Re-pull image* o usa `pull_policy: build`. |
+| `denied` / `unauthorized` al descargar de `ghcr.io` | La imagen publicada no es pública todavía (ver [Imagen ya construida](#imagen-ya-construida-para-un-stack-que-ya-tienes)). |
+| `Permission denied` al guardar archivos | El usuario de `PUID`/`PGID` no puede escribir en esa carpeta: dale permisos en DSM o quita `PUID`/`PGID`. |
 
 ---
 
@@ -357,7 +402,7 @@ Problemas frecuentes:
 2. Añade el volumen `/config` (registro y avisos): variable `carpeta_config`. El registro ya no está en `/tmp/bot.log`.
 3. El `docker-compose.yml` ahora toma las carpetas de `carpeta_vigilada`, `carpeta_descargas` y `carpeta_config`.
 4. Si usas Download Station, configura `ds_url`, `ds_user` y `ds_pass` (ver [Download Station](#download-station)).
-5. Reconstruye la imagen: ahora el bot son varios archivos `.py` y requiere `python-telegram-bot[job-queue]`.
+5. Usa la imagen publicada (`ghcr.io/mpandrew/bot-descargas`) o reconstruye la tuya: ahora el bot son varios archivos `.py` y requiere `python-telegram-bot[job-queue]`.
 
 ---
 
@@ -374,7 +419,7 @@ Problemas frecuentes:
 
 ## Desarrollo y tests
 
-Los tests usan respuestas simuladas del tracker y de DSM, sin conexión a Internet ni a Telegram:
+Los tests usan respuestas simuladas del tracker y de DSM, sin conexión a Internet ni a Telegram. GitHub Actions los ejecuta en cada subida y no publica la imagen si alguno falla:
 
 ```bash
 pip install -r requirements.txt pytest
@@ -397,9 +442,12 @@ python -m pytest -q tests
 ├── utilidades.py        # bencode, nombres, calidad, ocultar claves
 ├── config.py            # Variables de entorno
 ├── tests/               # pytest con respuestas simuladas
+├── .github/workflows/
+│   └── imagen.yml       # Tests + imagen en ghcr.io en cada subida
 ├── requirements.txt
 ├── Dockerfile           # Imagen python:3.12-alpine + ffmpeg
-├── docker-compose.yml   # Despliegue de referencia
+├── .dockerignore
+├── docker-compose.yml   # Despliegue (Portainer Repository o terminal)
 ├── .env.example         # Plantilla de variables (sin datos reales)
 └── README.md
 ```
